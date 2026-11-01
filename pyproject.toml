@@ -76,6 +76,10 @@ unfixable = []
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+[tool.ruff.lint.flake8-import-conventions]
+# Preserve explicit datetime names used throughout the code and clock patches.
+extend-aliases = { datetime = "datetime" }
+
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
