@@ -446,6 +446,39 @@ async def test_scheduler_closes_elapsed_event_and_preserves_participants(
 
 
 @pytest.mark.anyio
+async def test_scheduler_closes_event_even_when_card_update_fails(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    # Given: an open event whose start has passed and whose card VK refuses to edit.
+    storage = Storage(tmp_path / "participants.json")
+    starts_at = datetime.datetime(2024, 1, 1, 8, 0, tzinfo=datetime.UTC)
+    assert await storage.begin_event(starts_at, "manual")
+    await storage.activate_event(123, starts_at, conversation_message_id=45)
+    publisher = _publisher()
+    publisher.edit_current = AsyncMock(side_effect=OSError("VK unavailable"))
+    monkeypatch.setattr(
+        scheduler,
+        "datetime",
+        SimpleNamespace(datetime=FrozenDateTime, timedelta=datetime.timedelta),
+    )
+    monkeypatch.setattr(
+        scheduler,
+        "_wait_for_schedule_change",
+        AsyncMock(side_effect=StopSchedulerError),
+    )
+
+    # When: the scheduler closes the started event.
+    with pytest.raises(StopSchedulerError):
+        await scheduler.run_scheduler(config, storage, publisher)
+
+    # Then: the durable state is closed even though the card update failed.
+    assert await storage.registration_state() == "closed"
+    publisher.edit_current.assert_awaited_once_with()
+
+
+@pytest.mark.anyio
 async def test_scheduler_opens_weekly_event_after_announcement_time(
     config: Config,
     monkeypatch: pytest.MonkeyPatch,

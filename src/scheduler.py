@@ -178,7 +178,10 @@ async def _close_event(
             event_starts_at,
             source,
         )
-        _ = await cards.edit_current()
+        try:
+            _ = await cards.edit_current()
+        except (OSError, TimeoutError, VKAPIError):
+            _LOGGER.exception("Could not update the closed event card")
 
 
 async def _wait_for_schedule_change(changed: Event, delay: float) -> bool:
