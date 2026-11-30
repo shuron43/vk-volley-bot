@@ -141,6 +141,7 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     cpus: '0.5'
+    umask: '077'
     env_file:
       - .env
     environment:
@@ -288,6 +289,11 @@ sudo journalctl -u vk-bot.service -f
 ```bash
 tail -f bot.log
 ```
+
+Логи и `data.json` содержат имена и VK ID участников, поэтому их нельзя
+публиковать. Файл данных создаётся с правами 0600; дополнительно systemd
+задаёт `UMask=0077`, Bash-скрипт — `umask 077`, Compose — `umask: '077'`.
+Ограничьте доступ к каталогу `logs/` и не выкладывайте его в общий доступ.
 
 ### Проверка работоспособности
 

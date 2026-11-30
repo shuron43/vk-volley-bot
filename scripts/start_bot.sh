@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 source "$(dirname -- "${BASH_SOURCE[0]}")/bot_common.sh"
 
 if [[ -f "$pid_path" ]]; then
