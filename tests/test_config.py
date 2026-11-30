@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from pathlib import Path
 
 import pytest
@@ -236,6 +237,19 @@ def test_config_rejects_invalid_admin_vk_ids_during_construction(
 
     with pytest.raises(ValidationError, match="ADMIN_VK_IDS_RAW"):
         Config()
+
+
+def test_config_hides_vk_token_from_repr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The token is a secret and must not appear in the settings representation."""
+    token = secrets.token_urlsafe()
+    monkeypatch.setenv("VK_TOKEN", token)
+    monkeypatch.setenv("CHAT_PEER_ID", "2000000001")
+
+    config = Config()
+
+    assert config.vk_token.get_secret_value() == token
+    assert token not in repr(config)
+    assert token not in str(config)
 
 
 def test_config_is_admin_checks_membership(monkeypatch: pytest.MonkeyPatch) -> None:

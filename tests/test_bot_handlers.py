@@ -160,7 +160,7 @@ def chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Chat:
     api.messages.edit = AsyncMock(return_value=1)
     api.messages.delete = AsyncMock(return_value=[])
     api.messages.send_message_event_answer = AsyncMock(return_value=1)
-    bot = Bot(config.vk_token)
+    bot = Bot(config.vk_token.get_secret_value())
     bot.api = api
     setup_handlers(bot, storage, config, CardPublisher(api, config, storage))
     scenario = Chat(config, storage, bot, api, path)

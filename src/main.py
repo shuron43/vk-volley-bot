@@ -24,7 +24,7 @@ async def main() -> None:
     _LOGGER.info("Config loaded: peer_id=%s", config.chat_peer_id)
     storage = Storage(config.path)
     _LOGGER.info("Storage initialized at %s", config.data_path)
-    bot = Bot(config.vk_token)
+    bot = Bot(config.vk_token.get_secret_value())
     cards = CardPublisher(bot.api, config, storage)
 
     setup_handlers(bot, storage, config, cards)

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Annotated, ClassVar, Final, Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _MAX_WEEKDAY: Final = 6
@@ -30,7 +30,7 @@ class Config(BaseSettings):
         populate_by_name=True,
     )
 
-    vk_token: str = Field(description="VK community API token")
+    vk_token: SecretStr = Field(description="VK community API token")
     chat_peer_id: int = Field(
         ge=1,
         description="VK chat peer_id where the bot operates",

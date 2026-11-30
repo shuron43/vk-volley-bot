@@ -181,7 +181,7 @@ async def test_message_handlers_ignore_events_from_other_peers() -> None:
         admin_vk_ids=(123,),
     )
     storage = MagicMock(spec=Storage)
-    bot = Bot(config.vk_token)
+    bot = Bot(config.vk_token.get_secret_value())
     api = MagicMock()
     api.users.get = AsyncMock(return_value=[])
     bot.api = api
@@ -211,7 +211,7 @@ async def test_callback_handlers_ignore_events_from_other_peers() -> None:
         chat_peer_id=peer_id,
     )
     storage = MagicMock(spec=Storage)
-    bot = Bot(config.vk_token)
+    bot = Bot(config.vk_token.get_secret_value())
     api = MagicMock()
     api.users.get = AsyncMock(return_value=[])
     bot.api = api

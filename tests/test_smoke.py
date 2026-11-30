@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from pydantic import SecretStr
 from src import main as main_module
 
 
@@ -26,8 +27,9 @@ def test_module_imports_without_error(module_name: str) -> None:
 async def test_main_starts_bot_and_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
     """Given mocked dependencies, main starts both long-running tasks."""
     # Given: constructors and services that do not touch VK or the filesystem.
-    config = MagicMock(vk_token=secrets.token_urlsafe(), data_path="participants.json")
+    config = MagicMock(data_path="participants.json")
     config.path = Path(config.data_path)
+    config.vk_token = SecretStr(secrets.token_urlsafe())
     storage = MagicMock()
     api = MagicMock()
     bot = MagicMock(api=api)
@@ -52,7 +54,7 @@ async def test_main_starts_bot_and_scheduler(monkeypatch: pytest.MonkeyPatch) ->
     # Then: dependencies are wired into the scheduler, handlers, and polling loop.
     config_factory.assert_called_once_with()
     storage_factory.assert_called_once_with(Path(config.data_path))
-    bot_factory.assert_called_once_with(config.vk_token)
+    bot_factory.assert_called_once_with(config.vk_token.get_secret_value())
     card_publisher_factory.assert_called_once_with(api, config, storage)
     setup_handlers.assert_called_once_with(bot, storage, config, cards)
     run_scheduler.assert_awaited_once_with(config, storage, cards)
