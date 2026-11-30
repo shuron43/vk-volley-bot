@@ -5,6 +5,7 @@ import logging
 import anyio
 from vkbottle.bot import Bot
 
+from src.admin_web import run_admin_web
 from src.bot import setup_handlers
 from src.cards import CardPublisher
 from src.config import Config
@@ -33,6 +34,10 @@ async def main() -> None:
     async with anyio.create_task_group() as tg:
         _ = tg.start_soon(run_scheduler, config, storage, cards)
         _ = tg.start_soon(bot.run_polling)
+        if config.admin_web_port is not None:
+            _ = tg.start_soon(
+                run_admin_web, config, storage, cards, tg, config.admin_web_port
+            )
 
 
 if __name__ == "__main__":

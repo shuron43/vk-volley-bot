@@ -73,6 +73,12 @@ class Config(BaseSettings):
         validation_alias="ADMIN_VK_IDS_RAW",
         description="Comma-separated VK user IDs with admin rights",
     )
+    admin_web_port: int | None = Field(
+        default=None,
+        ge=1024,
+        le=65535,
+        description="Optional loopback port for the organizer dashboard",
+    )
 
     @property
     def path(self) -> Path:

@@ -274,6 +274,40 @@ async def test_late_vk_response_cannot_reopen_event(
 
 
 @pytest.mark.anyio
+async def test_expiring_delivery_does_not_close_a_replacement(
+    config: Config,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+    now = datetime.datetime(2026, 10, 4, 12, 0, tzinfo=datetime.UTC)
+    starts_at = now + datetime.timedelta(minutes=1)
+    replacement = starts_at + datetime.timedelta(hours=1)
+    assert await storage.begin_event(starts_at, "manual")
+    api = MagicMock()
+    api.messages.send = AsyncMock(side_effect=OSError("VK unavailable"))
+    api.messages.edit = AsyncMock()
+    publisher = CardPublisher(api, config, storage)
+
+    async def during_retry(_delay: float) -> None:
+        nonlocal now
+        assert await publisher.delete_event()
+        assert await storage.begin_event(replacement, "manual")
+        now = starts_at
+
+    monkeypatch.setattr(scheduler, "_now_for", lambda _reference: now)
+    monkeypatch.setattr(scheduler, "anyio", SimpleNamespace(sleep=during_retry))
+
+    assert not await scheduler._finish_opening(storage, publisher)
+
+    snapshot = await Storage(path).snapshot()
+    assert snapshot.state == "opening"
+    assert snapshot.event_starts_at == replacement
+    api.messages.edit.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_manual_event_opens_immediately(
     config: Config,
     tmp_path: Path,

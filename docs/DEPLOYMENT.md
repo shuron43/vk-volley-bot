@@ -277,7 +277,7 @@ sudo systemctl stop vk-bot
 
 ### Render
 
-1. Создайте **Background Worker**, а не Web Service: бот не слушает HTTP-порт
+1. Создайте **Background Worker**. По умолчанию бот работает без HTTP-порта.
 2. Укажите Build Command: `uv sync --no-dev`
 3. Укажите Start Command: `uv run python -m src.main`
 4. Добавьте Environment Variables в панели

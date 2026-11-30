@@ -44,8 +44,9 @@ JSON-хранилище с `asyncio.Lock`. Каждая запись снача�
 | `remove_by_name(name)` | Удалить первую запись с указанным именем |
 | `clear()` | Очистить участников, сохранив жизненный цикл события |
 | `begin_event(start, source)` | Атомарно перейти `closed → opening` и сохранить дедлайн |
+| `prepare_event(start, source)` | Выполнить тот же переход и вернуть сохранённый `random_id` или `None`, если уже есть активное событие |
 | `activate_event(message_id, expected_start, conversation_message_id=...)` | Проверить актуальность события, очистить прошлый список и перейти `opening → open` |
-| `close_registration()` | Перейти `open/opening → closed`, сохранив итоговый список |
+| `close_registration(expected_announcement=...)` | Закрыть регистрацию, сохранив итоговый список. При переданном ID проверяет, что фиксируется завершение того же анонса |
 | `close_missing_deadline()` | Закрыть повреждённое активное состояние без дедлайна |
 | `set_status_message_id(message_id, conversation_message_id=...)` | Сохранить адрес канонической карточки |
 
@@ -131,15 +132,18 @@ Callback-кнопки используют `show_snackbar`. При измене�
 - `_pick_next_event(...)` выбирает ближайший анонс, reminder или дедлайн.
 - `_run_with_retry(...)` повторяет сетевую операцию через пять минут, но не
   продолжает публикацию анонса после начала события.
-- `open_manual_event(config, storage, event_starts_at, cards=..., now=None)`
+- `next_weekly_training(now, config)` возвращает ближайший плановый анонс и
+  время тренировки для кабинета организатора.
+- `open_manual_event(config, storage, event_starts_at, cards=..., now=None, task_status=None)`
   проверяет будущее время, активное событие и
-  пересечение со следующим недельным анонсом.
+  пересечение со следующим недельным анонсом. Для HTTP сигнализирует о
+  принятии запроса после сохранения `opening`.
 - `run_scheduler(config, storage, cards)` восстанавливает состояние, планирует анонсы,
   напоминания и закрытие.
 
 Переход недельного или ручного события:
 
-1. `begin_event()` сохраняет `event_starts_at`, источник и `random_id` в
+1. `prepare_event()` сохраняет `event_starts_at`, источник и `random_id` в
    состоянии `opening`.
 2. `CardPublisher.publish_event()` отправляет карточку с тем же `random_id`.
 3. Callback активации повторно проверяет дедлайн и вызывает `activate_event()`

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Кабинет организатора · Волейбол</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 100%/1.5 system-ui, sans-serif;
+      color: #173229;
+      background: #f3f6f2;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    main { max-width: 68rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+    header { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: baseline;
+             justify-content: space-between; margin-bottom: 1.5rem; }
+    h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 2.5rem); letter-spacing: -.04em; }
+    h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+    h3 { margin: 1.5rem 0 .5rem; font-size: 1rem; }
+    p { margin: .5rem 0; }
+    a { color: #225a43; text-underline-offset: .2em; }
+    .muted, dt { color: #52665d; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+              align-items: start; gap: 1rem; }
+    .layout > div { display: grid; gap: 1rem; }
+    section { background: #fff; border: 1px solid #d7e2d9; border-radius: 1rem;
+              padding: clamp(1rem, 3vw, 1.5rem); }
+    .state { display: inline-block; padding: .25rem .65rem; margin: 0; font-size: .9rem;
+             font-weight: 650; border-radius: .4rem; background: #edf1ed; }
+    .state.open { background: #d9eddf; }
+    .state.opening { background: #faebc9; color: #63450d; }
+    ol { margin: 0; padding-inline-start: 1.5rem; }
+    li { padding: .45rem 0; border-bottom: 1px solid #ecf0ec; overflow-wrap: anywhere; }
+    li:last-child { border-bottom: 0; }
+    small { margin-inline-start: .5rem; color: #52665d; }
+    dl { margin: 0; }
+    dt:not(:first-child) { margin-top: .65rem; }
+    dd { margin: .12rem 0 0; font-weight: 600; }
+    form { display: grid; gap: .55rem; }
+    label { font-weight: 600; }
+    input, button { font: inherit; border-radius: .45rem; padding: .6rem .75rem; }
+    input { width: 100%; min-width: 0; color: inherit; border: 1px solid #829b8d; }
+    button { color: #fff; background: #225a43; border: 0; font-weight: 650;
+             margin-top: .3rem; cursor: pointer; }
+    button:disabled { color: #43574d; background: #e0e8e2; cursor: default; }
+    .error { color: #922e28; }
+    @media (max-width: 46rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Кабинет организатора</h1>
+      <a href="/">Обновить</a>
+    </header>
+    <div class="layout">
+      <section aria-labelledby="current-title">
+        <h2 id="current-title">Текущая тренировка</h2>
+        <p id="registration-status" class="state $state">$state_label</p>
+        <p id="training-start">$start</p>
+        $roster
+      </section>
+      <div>
+        <section aria-labelledby="weekly-title">
+          <h2 id="weekly-title">Ближайший анонс</h2>
+          <dl>
+            <dt>Открытие записи</dt>
+            <dd id="weekly-announcement">$announcement</dd>
+            <dt>Начало тренировки</dt>
+            <dd id="weekly-start">$weekly_start</dd>
+          </dl>
+        </section>
+        <section aria-labelledby="manual-title">
+          <h2 id="manual-title">Разовая тренировка</h2>
+          <p id="timezone" class="muted">Часовой пояс бота · $timezone</p>
+          $error
+          <form method="post" action="/">
+            <label for="starts-at">Дата и время начала</label>
+            <input id="starts-at" name="starts_at" type="datetime-local" required
+                   aria-describedby="timezone" value="$start_value">
+            <button type="submit" $disabled>Открыть запись в VK</button>
+          </form>
+        </section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

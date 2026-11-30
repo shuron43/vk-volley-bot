@@ -17,6 +17,7 @@ uv run --frozen pytest --cov=src --cov-report=term-missing
 |---|---|
 | `tests/test_bot.py` | Формат карточки, клавиатура, справка и peer guard |
 | `tests/test_bot_handlers.py` | Бизнес-исходы текстовых, callback и админских команд через настоящий роутер |
+| `tests/test_admin_web.py` | Состояние, расписание и открытие тренировки через HTTP с настоящим JSON и издателем карточки |
 | `tests/test_cards.py` | Оба VK ID, замена/редактирование и сохранение рабочей карточки при ошибках |
 | `tests/test_config.py` | Переменные окружения и коллизии расписания |
 | `tests/test_scheduler.py` | Анонс, retry, ручное событие, восстановление и закрытие |

@@ -24,10 +24,13 @@ def test_module_imports_without_error(module_name: str) -> None:
 
 
 @pytest.mark.anyio
-async def test_main_starts_bot_and_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("web_port", [None, 8765])
+async def test_main_starts_bot_and_scheduler(
+    monkeypatch: pytest.MonkeyPatch, web_port: int | None
+) -> None:
     """Given mocked dependencies, main starts both long-running tasks."""
     # Given: constructors and services that do not touch VK or the filesystem.
-    config = MagicMock(data_path="participants.json")
+    config = MagicMock(data_path="participants.json", admin_web_port=web_port)
     config.path = Path(config.data_path)
     config.vk_token = SecretStr(secrets.token_urlsafe())
     storage = MagicMock()
@@ -41,12 +44,14 @@ async def test_main_starts_bot_and_scheduler(monkeypatch: pytest.MonkeyPatch) ->
     card_publisher_factory = MagicMock(return_value=cards)
     setup_handlers = MagicMock()
     run_scheduler = AsyncMock()
+    run_admin_web = AsyncMock()
     monkeypatch.setattr(main_module, "Config", config_factory)
     monkeypatch.setattr(main_module, "Storage", storage_factory)
     monkeypatch.setattr(main_module, "Bot", bot_factory)
     monkeypatch.setattr(main_module, "CardPublisher", card_publisher_factory)
     monkeypatch.setattr(main_module, "setup_handlers", setup_handlers)
     monkeypatch.setattr(main_module, "run_scheduler", run_scheduler)
+    monkeypatch.setattr(main_module, "run_admin_web", run_admin_web)
 
     # When: the entry point runs its task group.
     await main_module.main()
@@ -59,3 +64,9 @@ async def test_main_starts_bot_and_scheduler(monkeypatch: pytest.MonkeyPatch) ->
     setup_handlers.assert_called_once_with(bot, storage, config, cards)
     run_scheduler.assert_awaited_once_with(config, storage, cards)
     bot.run_polling.assert_awaited_once_with()
+    if web_port is None:
+        run_admin_web.assert_not_awaited()
+    else:
+        run_admin_web.assert_awaited_once()
+        assert run_admin_web.await_args.args[:3] == (config, storage, cards)
+        assert run_admin_web.await_args.args[-1] == web_port

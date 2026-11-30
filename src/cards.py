@@ -268,7 +268,7 @@ class CardPublisher:
             if (
                 old_snapshot.state != "opening"
                 or old_snapshot.event_starts_at != event_starts_at
-                or await self._storage.announcement_random_id() != random_id
+                or old_snapshot.announcement_random_id != random_id
             ):
                 raise EventChangedError
             old_ref = _snapshot_ref(old_snapshot)

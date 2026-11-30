@@ -120,8 +120,8 @@ cat /etc/os-release
 В Proxmox включи **Options → Start at boot → Yes**. Для этого бота можно выделить
 1 ядро, 1024 MiB RAM и 8 GiB диска — это стартовые ориентиры, менять параметры
 работающего контейнера без необходимости не требуется. Проверь сетевой мост,
-адрес, шлюз и DNS. Боту нужен исходящий HTTPS к VK, GitHub, PyPI и Astral;
-входящий HTTP-порт он не слушает. Docker и nesting для этой инструкции не нужны.
+адрес, шлюз и DNS. Боту нужен исходящий HTTPS к VK, GitHub, PyPI и Astral.
+По умолчанию бот работает без HTTP-порта. Docker и nesting для этой инструкции не нужны.
 [Настройки контейнера Proxmox](https://github.com/proxmox/pve-docs/blob/master/pct.adoc).
 
 При входе с узла Proxmox выполни **на узле**, заменив `120` на свой CT ID:

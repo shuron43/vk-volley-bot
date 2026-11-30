@@ -8,6 +8,7 @@ from functools import partial
 from typing import Final, Literal, NoReturn
 
 import anyio
+from anyio.abc import TaskStatus
 from vkbottle import VKAPIError
 
 from src.cards import CardDeliveryError, CardPublisher, EventChangedError, MessageRef
@@ -44,6 +45,25 @@ def _weekly_event_after(
         config.event_hour,
         config.event_minute,
     )
+
+
+def _next_weekly_announcement(
+    now: datetime.datetime, config: Config
+) -> datetime.datetime:
+    return _next_target(
+        now,
+        config.collect_weekday,
+        config.collect_hour,
+        config.collect_minute,
+    )
+
+
+def next_weekly_training(
+    now: datetime.datetime, config: Config
+) -> tuple[datetime.datetime, datetime.datetime]:
+    """Return the next planned announcement and the corresponding training start."""
+    announcement = _next_weekly_announcement(now, config)
+    return announcement, _weekly_event_after(announcement, config)
 
 
 async def _send_reminder_with_deadline(
@@ -121,19 +141,26 @@ def _now_for(reference: datetime.datetime) -> datetime.datetime:
 async def _finish_opening(
     storage: Storage,
     cards: CardPublisher,
+    *,
+    expected_announcement: int | None = None,
 ) -> bool:
     """Resume delivery and durable activation of an interrupted event."""
-    event_starts_at, event_source = await storage.event_details()
+    snapshot = await storage.snapshot()
+    random_id = snapshot.announcement_random_id
+    if snapshot.state != "opening" or (
+        expected_announcement is not None and random_id != expected_announcement
+    ):
+        return False
+    event_starts_at = snapshot.event_starts_at
     if event_starts_at is None:
         message = "Pending event has no event_starts_at"
         raise RuntimeError(message)
-    random_id = await storage.announcement_random_id()
     if random_id is None:
         message = "Pending event has no announcement_random_id"
         raise RuntimeError(message)
     _LOGGER.info(
         "Publishing event card: source=%s start=%s random_id=%s",
-        event_source,
+        snapshot.event_source,
         event_starts_at,
         random_id,
     )
@@ -160,7 +187,7 @@ async def _finish_opening(
             deadline=event_starts_at,
         )
     except _EventExpiredError:
-        await _close_event(storage, cards)
+        await _close_event(storage, cards, expected_announcement=random_id)
         return False
     except EventChangedError:
         _LOGGER.info("Event announcement cancelled before delivery")
@@ -171,9 +198,11 @@ async def _finish_opening(
 async def _close_event(
     storage: Storage,
     cards: CardPublisher,
+    *,
+    expected_announcement: int | None = None,
 ) -> None:
     """Close registration and update the existing card without chat spam."""
-    if await storage.close_registration():
+    if await storage.close_registration(expected_announcement=expected_announcement):
         event_starts_at, source = await storage.event_details()
         _LOGGER.info(
             "Registration transition open/opening -> closed: start=%s source=%s",
@@ -199,15 +228,16 @@ async def _wait_for_schedule_change(changed: Event, delay: float) -> bool:
     return not scope.cancel_called
 
 
-async def open_manual_event(
+async def open_manual_event(  # noqa: PLR0913
     config: Config,
     storage: Storage,
     event_starts_at: datetime.datetime,
     *,
     cards: CardPublisher,
     now: datetime.datetime | None = None,
+    task_status: TaskStatus[None] | None = None,
 ) -> None:
-    """Open an administrator-created event after overlap checks."""
+    """Open a manual event, optionally signaling durable acceptance before delivery."""
     current = now or datetime.datetime.now()  # noqa: DTZ005
     if event_starts_at <= current:
         _LOGGER.warning(
@@ -217,24 +247,20 @@ async def open_manual_event(
         )
         message = "Время начала события должно быть в будущем."
         raise ValueError(message)
-    next_weekly_announcement = _next_target(
-        current,
-        config.collect_weekday,
-        config.collect_hour,
-        config.collect_minute,
-    )
-    if event_starts_at >= next_weekly_announcement:
+    announcement = _next_weekly_announcement(current, config)
+    if event_starts_at >= announcement:
         _LOGGER.warning(
             "Manual event rejected: start=%s next_announcement=%s",
             event_starts_at,
-            next_weekly_announcement,
+            announcement,
         )
         message = (
             "Событие пересекается со следующим еженедельным анонсом "
-            f"{next_weekly_announcement:%d.%m.%Y %H:%M}."
+            f"{announcement:%d.%m.%Y %H:%M}."
         )
         raise ValueError(message)
-    if not await storage.begin_event(event_starts_at, "manual"):
+    random_id = await storage.prepare_event(event_starts_at, "manual")
+    if random_id is None:
         _LOGGER.warning("Manual event rejected because another event is active")
         message = "Уже есть активное событие с открытой записью."
         raise ValueError(message)
@@ -242,7 +268,10 @@ async def open_manual_event(
         "Manual event transition closed -> opening: start=%s",
         event_starts_at,
     )
-    if not await _finish_opening(storage, cards):
+    if task_status is not None:
+        task_status.started()
+    opened = await _finish_opening(storage, cards, expected_announcement=random_id)
+    if not opened and task_status is None:
         message = "Не удалось открыть событие: запись осталась закрытой."
         raise ValueError(message)
 
@@ -269,15 +298,20 @@ async def run_scheduler(
             notice="Предыдущее событие закрыто: время начала не было сохранено.",
         )
 
-    if await storage.registration_state() == "opening":
-        event_starts_at, _ = await storage.event_details()
+    pending = await storage.snapshot()
+    if pending.state == "opening":
+        event_starts_at = pending.event_starts_at
         now = datetime.datetime.now()  # noqa: DTZ005
         if event_starts_at is not None and event_starts_at <= now:
             _LOGGER.info("Closing an interrupted event whose start has elapsed")
-            await _close_event(storage, publisher)
+            await _close_event(
+                storage, publisher, expected_announcement=pending.announcement_random_id
+            )
         else:
             _LOGGER.info("Resuming interrupted event announcement")
-            _ = await _finish_opening(storage, publisher)
+            _ = await _finish_opening(
+                storage, publisher, expected_announcement=pending.announcement_random_id
+            )
 
     while True:
         changed = await storage.schedule_change_event()
@@ -293,12 +327,7 @@ async def run_scheduler(
             await _close_event(storage, publisher)
             continue
 
-        collect_target = _next_target(
-            now,
-            config.collect_weekday,
-            config.collect_hour,
-            config.collect_minute,
-        )
+        collect_target = _next_weekly_announcement(now, config)
         remind_target = (
             _next_target(
                 now,
@@ -329,13 +358,16 @@ async def run_scheduler(
 
         if action == "collect":
             event_start = _weekly_event_after(target, config)
-            if await storage.begin_event(event_start, "weekly"):
+            random_id = await storage.prepare_event(event_start, "weekly")
+            if random_id is not None:
                 _LOGGER.info(
                     "Weekly opening: announcement=%s start=%s",
                     target,
                     event_start,
                 )
-                _ = await _finish_opening(storage, publisher)
+                _ = await _finish_opening(
+                    storage, publisher, expected_announcement=random_id
+                )
             else:
                 _LOGGER.warning("Weekly announcement skipped: another event is active")
         elif action == "close":

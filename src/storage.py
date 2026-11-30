@@ -66,6 +66,7 @@ class RegistrationSnapshot:
     collection_id: int
     event_starts_at: datetime.datetime | None
     event_source: EventSource | None
+    announcement_random_id: int | None
 
 
 class _StorageData(BaseModel):
@@ -319,15 +320,23 @@ class Storage:
                 collection_id=self._collection_id,
                 event_starts_at=self._event_starts_at,
                 event_source=self._event_source,
+                announcement_random_id=self._announcement_random_id,
             )
 
     async def begin_event(
         self, event_starts_at: datetime.datetime, event_source: EventSource
     ) -> bool:
         """Start preparing an event unless another registration is active."""
+        return await self.prepare_event(event_starts_at, event_source) is not None
+
+    async def prepare_event(
+        self, event_starts_at: datetime.datetime, event_source: EventSource
+    ) -> int | None:
+        """Persist an opening and return the delivery ID assigned to that request."""
         async with self._lock:
             if self._registration_state in {"opening", "open"}:
-                return False
+                return None
+            random_id = secrets.randbelow(2_147_483_646) + 1
             await self._commit(
                 _StorageData(
                     participants=tuple(self._entries),
@@ -337,12 +346,12 @@ class Storage:
                         self._status_conversation_message_id
                     ),
                     collection_id=self._collection_id,
-                    announcement_random_id=secrets.randbelow(2_147_483_646) + 1,
+                    announcement_random_id=random_id,
                     event_starts_at=event_starts_at,
                     event_source=event_source,
                 )
             )
-            return True
+            return random_id
 
     async def activate_event(
         self,
@@ -397,10 +406,15 @@ class Storage:
                 )
             return existed
 
-    async def close_registration(self) -> bool:
+    async def close_registration(
+        self, *, expected_announcement: int | None = None
+    ) -> bool:
         """Close the current event without discarding its final participant list."""
         async with self._lock:
-            if self._registration_state == "closed":
+            if self._registration_state == "closed" or (
+                expected_announcement is not None
+                and self._announcement_random_id != expected_announcement
+            ):
                 return False
             await self._commit(
                 _StorageData(
