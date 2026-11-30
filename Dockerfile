@@ -1,5 +1,5 @@
-# Используем официальный образ uv с Python 3.12
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+# Используем официальный образ uv с Python 3.12 (pin by digest for supply chain)
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
 
 # Установка часового пояса (опционально — измените TZ под ваш регион)
 ENV TZ=Europe/Moscow

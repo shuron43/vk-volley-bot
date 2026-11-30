@@ -17,6 +17,10 @@ TimeoutStopSec=30
 KillMode=control-group
 UMask=0077
 NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/vk-volleyball-bot
 StandardOutput=journal
 StandardError=journal
 

@@ -61,8 +61,8 @@ SIGKILL; Windows принудительно завершает дерево Pyth
 ### Dockerfile (production)
 
 ```dockerfile
-# Используем официальный образ uv с Python 3.12
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+# Используем официальный образ uv с Python 3.12 (pin by digest for supply chain)
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim@sha256:e5b65587bce7de595f299855d7385fe7fca39b8a74baa261ba1b7147afa78e58
 
 # Установка часового пояса (опционально — измените TZ под ваш регион)
 ENV TZ=Europe/Moscow
@@ -197,6 +197,10 @@ curl -LsSf https://astral.sh/uv/install.sh \
 uv --version
 ```
 
+> Установочный скрипт загружается из внешнего источника и выполняется с правами
+> root. При необходимости предварительно скачайте и проверьте его либо ставьте
+> `uv` из пакетного менеджера с фиксированной версией.
+
 ### Клонирование и запуск
 
 ```bash
@@ -225,11 +229,21 @@ After=network.target
 [Service]
 Type=simple
 User=botuser
+Group=botuser
 WorkingDirectory=/opt/vk-volleyball-bot
-Environment="PATH=/usr/local/bin:/usr/bin"
-ExecStart=/usr/local/bin/uv run --frozen --no-dev python -m src.main
+Environment=TZ=Europe/Moscow
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/vk-volleyball-bot/.venv/bin/python -X utf8 -m src.main
 Restart=always
 RestartSec=10
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/vk-volleyball-bot
 StandardOutput=journal
 StandardError=journal
 
