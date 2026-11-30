@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import secrets
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from aiohttp import ServerDisconnectedError
 from src import scheduler
 from src.cards import CardPublisher, MessageRef
 from src.config import Config
@@ -123,17 +125,6 @@ def test_pick_next_event_includes_close_deadline() -> None:
 
 
 @pytest.mark.anyio
-async def test_send_reminder_moves_same_card_last() -> None:
-    publisher = _publisher()
-
-    await scheduler._send_reminder(publisher)
-
-    publisher.replace_current.assert_awaited_once_with(
-        notice="Напоминание: проверьте список участников перед тренировкой."
-    )
-
-
-@pytest.mark.anyio
 async def test_retry_reuses_operation_until_success(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -149,41 +140,59 @@ async def test_retry_reuses_operation_until_success(
 
 
 @pytest.mark.anyio
-async def test_reminder_retry_is_bounded_by_event_start(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("cancel_event", [False, True])
+async def test_reminder_stops_when_collection_expires_or_is_cancelled(
+    config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, cancel_event: bool
 ) -> None:
-    # Given: an open event and a reminder moment before its start.
-    config = Config(
-        vk_token=secrets.token_urlsafe(),
-        chat_peer_id=2_000_000_01,
-        collect_weekday=0,
-        collect_time="10:00",
-        event_weekday=0,
-        event_time="11:00",
-        remind_enabled=True,
-        remind_weekday=0,
-        remind_time="09:30",
-    )
-    starts_at = datetime.datetime(2024, 1, 1, 11, 0, tzinfo=datetime.UTC)
+    config.remind_enabled = True
+    config.remind_weekday = 0
+    config.remind_time = "09:30"
+    current = datetime.datetime(2024, 1, 1, 9, 29, tzinfo=datetime.UTC)
+    starts_at = current + datetime.timedelta(minutes=2)
     storage = Storage(tmp_path / "participants.json")
     assert await storage.begin_event(starts_at, "manual")
     await storage.activate_event(123, starts_at, conversation_message_id=45)
+    api = MagicMock()
+    api.messages.send = AsyncMock(side_effect=ServerDisconnectedError)
+    api.messages.edit = AsyncMock()
+    api.messages.delete = AsyncMock(return_value=[])
+    publisher = CardPublisher(api, config, storage)
+
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls, tz: datetime.tzinfo | None = None) -> datetime.datetime:
+            return current
+
     monkeypatch.setattr(
         scheduler,
         "datetime",
-        SimpleNamespace(datetime=FrozenDateTime, timedelta=datetime.timedelta),
+        SimpleNamespace(datetime=Clock, timedelta=datetime.timedelta),
     )
-    retry = AsyncMock(side_effect=scheduler._EventExpiredError)
-    monkeypatch.setattr(scheduler, "_run_with_retry", retry)
-    waits = AsyncMock(side_effect=[False, StopSchedulerError])
-    monkeypatch.setattr(scheduler, "_wait_for_schedule_change", waits)
+    monkeypatch.setattr(Storage, "_now", lambda _: current)
 
-    # When: the scheduler processes the reminder and then the next action.
+    cancelled = False
+
+    async def wait(changed: Event, delay: float) -> bool:
+        nonlocal cancelled, current
+        if current >= starts_at or cancelled:
+            raise StopSchedulerError
+        if current.minute == 30 and cancel_event:
+            await publisher.delete_event()
+            cancelled = True
+            return await asyncio.wait_for(scheduler_wait(changed, delay), timeout=2)
+        assert delay == 60
+        current += datetime.timedelta(seconds=delay)
+        return False
+
+    scheduler_wait = scheduler._wait_for_schedule_change
+    monkeypatch.setattr(scheduler, "_wait_for_schedule_change", wait)
     with pytest.raises(StopSchedulerError):
-        await scheduler.run_scheduler(config, storage, _publisher())
+        await scheduler.run_scheduler(config, storage, publisher)
 
-    # Then: the reminder retry was bounded by the event start and did not crash.
-    assert retry.await_args.kwargs["deadline"] == starts_at
+    api.messages.send.assert_awaited_once()
+    assert (
+        await Storage(tmp_path / "participants.json").registration_state() == "closed"
+    )
 
 
 @pytest.mark.anyio
@@ -225,7 +234,7 @@ async def test_finish_opening_closes_event_when_publication_reaches_deadline(
 
     assert await storage.registration_state() == "closed"
     publisher.publish_event.assert_not_awaited()
-    publisher.edit_current.assert_awaited_once_with()
+    publisher.edit_current.assert_awaited_once_with(notice=None)
 
 
 @pytest.mark.anyio
@@ -261,7 +270,7 @@ async def test_late_vk_response_cannot_reopen_event(
 
     assert await storage.registration_state() == "closed"
     publisher.publish_event.assert_awaited_once()
-    publisher.edit_current.assert_awaited_once_with()
+    publisher.edit_current.assert_awaited_once_with(notice=None)
 
 
 @pytest.mark.anyio
@@ -442,22 +451,30 @@ async def test_scheduler_closes_elapsed_event_and_preserves_participants(
 
     assert await storage.registration_state() == "closed"
     assert [entry.name for entry in await storage.list_entries()] == ["Bob"]
-    publisher.edit_current.assert_awaited_once_with()
+    publisher.edit_current.assert_awaited_once_with(notice=None)
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("legacy", [False, True])
 async def test_scheduler_closes_event_even_when_card_update_fails(
-    config: Config,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, legacy: bool
 ) -> None:
-    # Given: an open event whose start has passed and whose card VK refuses to edit.
-    storage = Storage(tmp_path / "participants.json")
-    starts_at = datetime.datetime(2024, 1, 1, 8, 0, tzinfo=datetime.UTC)
-    assert await storage.begin_event(starts_at, "manual")
-    await storage.activate_event(123, starts_at, conversation_message_id=45)
-    publisher = _publisher()
-    publisher.edit_current = AsyncMock(side_effect=OSError("VK unavailable"))
+    path = tmp_path / "participants.json"
+    if legacy:
+        path.write_text(
+            '{"participants": [], "registration_state": "open", '
+            '"status_message_id": 123}',
+            encoding="utf-8",
+        )
+    storage = Storage(path)
+    if not legacy:
+        starts_at = datetime.datetime(2024, 1, 1, 8, 0, tzinfo=datetime.UTC)
+        assert await storage.begin_event(starts_at, "manual")
+        await storage.activate_event(123, starts_at, conversation_message_id=45)
+    api = MagicMock()
+    api.messages.edit = AsyncMock(side_effect=ServerDisconnectedError)
+    api.messages.send = AsyncMock(side_effect=ServerDisconnectedError)
+    publisher = CardPublisher(api, config, storage)
     monkeypatch.setattr(
         scheduler,
         "datetime",
@@ -469,13 +486,31 @@ async def test_scheduler_closes_event_even_when_card_update_fails(
         AsyncMock(side_effect=StopSchedulerError),
     )
 
-    # When: the scheduler closes the started event.
     with pytest.raises(StopSchedulerError):
         await scheduler.run_scheduler(config, storage, publisher)
 
-    # Then: the durable state is closed even though the card update failed.
-    assert await storage.registration_state() == "closed"
-    publisher.edit_current.assert_awaited_once_with()
+    assert await Storage(path).registration_state() == "closed"
+    api.messages.edit.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_closed_card_storage_failure_propagates(
+    config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+    api = MagicMock()
+    api.messages.send = AsyncMock(return_value=20)
+    api.messages.delete = AsyncMock(return_value=[])
+    publisher = CardPublisher(api, config, storage)
+    monkeypatch.setattr(
+        Storage, "_save", AsyncMock(side_effect=OSError("storage unavailable"))
+    )
+
+    with pytest.raises(OSError, match="storage unavailable"):
+        await scheduler._refresh_closed_card(publisher)
+
+    assert (await Storage(path).snapshot()).status_message_id is None
 
 
 @pytest.mark.anyio

@@ -367,15 +367,19 @@ async def test_long_participant_list_publishes_a_card_within_vk_limit(
 ) -> None:
     # Given: an open event whose friend names are long enough to overflow VK.
     await chat.open_event()
-    for index in range(100):
+    for index in range(99):
         await chat.storage.add_friend(f"{index:03d}" + "X" * 97)
+    await chat.storage.add_friend("Имя\u2028Фамилия")
     # When: the participant requests the current list.
     await chat.message("список")
     # Then: the published card fits VK's message limit and marks the remainder.
     sent = chat.api.messages.send.await_args.kwargs
     assert len(sent["message"]) <= 4096
     assert "Участники: 100" in sent["message"]
-    assert "…и ещё" in sent["message"]
+    displayed = sum(
+        line.partition(". ")[0].isdigit() for line in sent["message"].splitlines()
+    )
+    assert f"…и ещё {100 - displayed}" in sent["message"]
 
 
 @pytest.mark.anyio

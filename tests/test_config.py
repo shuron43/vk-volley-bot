@@ -252,6 +252,21 @@ def test_config_hides_vk_token_from_repr(monkeypatch: pytest.MonkeyPatch) -> Non
     assert token not in str(config)
 
 
+def test_schedule_collision_hides_raw_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = "TESTSECRET"
+    monkeypatch.setenv("VK_TOKEN", marker + secrets.token_urlsafe())
+    monkeypatch.setenv("CHAT_PEER_ID", "2000000001")
+    monkeypatch.setenv("COLLECT_WEEKDAY", "0")
+    monkeypatch.setenv("EVENT_WEEKDAY", "0")
+    monkeypatch.setenv("COLLECT_TIME", "08:00")
+    monkeypatch.setenv("EVENT_TIME", "08:00")
+
+    with pytest.raises(ValidationError, match="different moments") as error:
+        Config()
+
+    assert marker not in str(error.value)
+
+
 def test_config_is_admin_checks_membership(monkeypatch: pytest.MonkeyPatch) -> None:
     """is_admin returns True only for configured VK IDs."""
     _set_base_env(monkeypatch)

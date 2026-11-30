@@ -21,6 +21,8 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/opt/vk-volleyball-bot
+StateDirectory=vk-volleyball-bot
+StateDirectoryMode=0700
 StandardOutput=journal
 StandardError=journal
 

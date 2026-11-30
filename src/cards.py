@@ -8,6 +8,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, final
 
+from aiohttp import ClientConnectionError
+from anyio import CancelScope
 from vkbottle import VKAPIError
 from vkbottle.api import API
 from vkbottle_types.objects import (
@@ -22,9 +24,14 @@ from src.storage import Entry, RegistrationSnapshot, RegistrationState, Storage
 
 _LOGGER: Final = logging.getLogger(__name__)
 _MAX_RANDOM_ID: Final = 2_147_483_646
+_VK_ERRORS: Final = (OSError, TimeoutError, VKAPIError, ClientConnectionError)
 
 
-class CardIdentityError(OSError):
+class CardDeliveryError(OSError):
+    """VK could not deliver a replacement event card."""
+
+
+class CardIdentityError(CardDeliveryError):
     """VK accepted a card but did not return an editable message identifier."""
 
 
@@ -102,21 +109,25 @@ class CardPublisher:
         notice: str | None = None,
         random_id: int | None = None,
     ) -> MessageRef:
-        response = await self._api.messages.send(
-            peer_ids=[self._config.chat_peer_id],
-            message=format_registration_card(
-                entries,
-                state,
-                event_starts_at,
-                notice=notice,
-            ),
-            keyboard=self._keyboard,
-            random_id=(
-                random_id
-                if random_id is not None
-                else secrets.randbelow(_MAX_RANDOM_ID) + 1
-            ),
-        )
+        try:
+            response = await self._api.messages.send(
+                peer_ids=[self._config.chat_peer_id],
+                message=format_registration_card(
+                    entries,
+                    state,
+                    event_starts_at,
+                    notice=notice,
+                ),
+                keyboard=self._keyboard,
+                random_id=(
+                    random_id
+                    if random_id is not None
+                    else secrets.randbelow(_MAX_RANDOM_ID) + 1
+                ),
+            )
+        except _VK_ERRORS as exc:
+            message = "Could not send the event card to VK"
+            raise CardDeliveryError(message) from exc
         ref = _message_ref_from_response(response)
         if not ref.usable:
             message = "VK did not return an editable ID for the event card"
@@ -146,7 +157,7 @@ class CardPublisher:
             else:
                 return True
             check_delete_response(result)
-        except (OSError, TimeoutError, VKAPIError):
+        except _VK_ERRORS:
             _LOGGER.warning(
                 "Could not delete superseded event card: message_id=%s cmid=%s",
                 ref.message_id,
@@ -167,8 +178,9 @@ class CardPublisher:
                 await self._storage.set_status_message_id(None)
             return existed
 
-    async def _replace_unlocked(self, *, notice: str | None = None) -> MessageRef:
-        snapshot = await self._storage.snapshot()
+    async def _replace_unlocked(
+        self, snapshot: RegistrationSnapshot, *, notice: str | None = None
+    ) -> MessageRef:
         old_ref = _snapshot_ref(snapshot)
         new_ref = await self._send(
             snapshot.participants,
@@ -182,16 +194,39 @@ class CardPublisher:
                 conversation_message_id=new_ref.conversation_message_id,
             )
         except BaseException:
-            _ = await self._delete(new_ref)
+            await self._discard_uncommitted(new_ref)
             raise
         if new_ref != old_ref:
             _ = await self._delete(old_ref)
         return new_ref
 
+    async def _discard_uncommitted(self, ref: MessageRef) -> None:
+        # Cancellation can arrive after persistence has committed the new card.
+        with CancelScope(shield=True):
+            snapshot = await self._storage.snapshot()
+            if _snapshot_ref(snapshot) == ref:
+                return
+        _ = await self._delete(ref)
+
     async def replace_current(self, *, notice: str | None = None) -> MessageRef:
         """Publish the current state last in chat and remove the prior card."""
         async with self._lock:
-            return await self._replace_unlocked(notice=notice)
+            snapshot = await self._storage.snapshot()
+            return await self._replace_unlocked(snapshot, notice=notice)
+
+    async def send_reminder(self, collection_id: int) -> None:
+        """Replace the card only if the intended collection is still open."""
+        async with self._lock:
+            snapshot = await self._storage.snapshot()
+            if (
+                snapshot.collection_id != collection_id
+                or await self._storage.active_collection() != collection_id
+            ):
+                return
+            _ = await self._replace_unlocked(
+                snapshot,
+                notice="Напоминание: проверьте список участников перед тренировкой.",
+            )
 
     async def edit_current(self, *, notice: str | None = None) -> MessageRef:
         """Edit the canonical card, replacing it only when editing is impossible."""
@@ -199,7 +234,7 @@ class CardPublisher:
             snapshot = await self._storage.snapshot()
             ref = _snapshot_ref(snapshot)
             if not ref.usable:
-                return await self._replace_unlocked(notice=notice)
+                return await self._replace_unlocked(snapshot, notice=notice)
             try:
                 _ = await self._api.messages.edit(
                     peer_id=self._config.chat_peer_id,
@@ -215,9 +250,10 @@ class CardPublisher:
                     ),
                     keyboard=self._keyboard,
                 )
-            except (OSError, TimeoutError, VKAPIError):
+            except _VK_ERRORS:
                 _LOGGER.exception("Could not edit event card; publishing replacement")
-                return await self._replace_unlocked(notice=notice)
+                snapshot = await self._storage.snapshot()
+                return await self._replace_unlocked(snapshot, notice=notice)
             return ref
 
     async def publish_event(
@@ -245,7 +281,7 @@ class CardPublisher:
             try:
                 await activate(new_ref)
             except BaseException:
-                _ = await self._delete(new_ref)
+                await self._discard_uncommitted(new_ref)
                 raise
             if new_ref != old_ref:
                 _ = await self._delete(old_ref)

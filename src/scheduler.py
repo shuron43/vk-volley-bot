@@ -10,7 +10,7 @@ from typing import Final, Literal, NoReturn
 import anyio
 from vkbottle import VKAPIError
 
-from src.cards import CardPublisher, EventChangedError, MessageRef
+from src.cards import CardDeliveryError, CardPublisher, EventChangedError, MessageRef
 from src.config import Config
 from src.storage import Storage
 
@@ -46,27 +46,27 @@ def _weekly_event_after(
     )
 
 
-async def _send_reminder(
-    cards: CardPublisher,
-) -> None:
-    """Move the single card last and mark it as a reminder."""
-    _ = await cards.replace_current(
-        notice="Напоминание: проверьте список участников перед тренировкой."
-    )
-
-
 async def _send_reminder_with_deadline(
-    cards: CardPublisher, event_starts_at: datetime.datetime | None
+    cards: CardPublisher,
+    collection_id: int,
+    event_starts_at: datetime.datetime | None,
+    changed: Event,
 ) -> None:
-    """Retry the reminder only until the event start is reached."""
-    try:
-        await _run_with_retry(
-            "Weekly reminder",
-            partial(_send_reminder, cards),
-            deadline=event_starts_at,
-        )
-    except _EventExpiredError:
-        _LOGGER.info("Weekly reminder skipped: event start reached")
+    """Retry the reminder for the same collection until its start."""
+    if event_starts_at is None:
+        return
+    while not changed.is_set() and _now_for(event_starts_at) < event_starts_at:
+        try:
+            await cards.send_reminder(collection_id)
+        except CardDeliveryError:
+            _LOGGER.exception("Could not send the weekly reminder")
+            remaining = (event_starts_at - _now_for(event_starts_at)).total_seconds()
+            if await _wait_for_schedule_change(
+                changed, min(_RETRY_DELAY_SECONDS, remaining)
+            ):
+                return
+        else:
+            return
 
 
 def _pick_next_event(
@@ -180,10 +180,16 @@ async def _close_event(
             event_starts_at,
             source,
         )
-        try:
-            _ = await cards.edit_current()
-        except (OSError, TimeoutError, VKAPIError):
-            _LOGGER.exception("Could not update the closed event card")
+        await _refresh_closed_card(cards)
+
+
+async def _refresh_closed_card(
+    cards: CardPublisher, *, notice: str | None = None
+) -> None:
+    try:
+        _ = await cards.edit_current(notice=notice)
+    except CardDeliveryError:
+        _LOGGER.exception("Could not update the closed event card")
 
 
 async def _wait_for_schedule_change(changed: Event, delay: float) -> bool:
@@ -258,8 +264,9 @@ async def run_scheduler(
 
     if await storage.close_missing_deadline():
         _LOGGER.warning("Recovered active registration without a deadline")
-        _ = await publisher.edit_current(
-            notice="Предыдущее событие закрыто: время начала не было сохранено."
+        await _refresh_closed_card(
+            publisher,
+            notice="Предыдущее событие закрыто: время начала не было сохранено.",
         )
 
     if await storage.registration_state() == "opening":
@@ -334,4 +341,6 @@ async def run_scheduler(
         elif action == "close":
             await _close_event(storage, publisher)
         else:
-            await _send_reminder_with_deadline(publisher, event_starts_at)
+            await _send_reminder_with_deadline(
+                publisher, snapshot.collection_id, event_starts_at, changed
+            )

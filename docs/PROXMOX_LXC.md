@@ -41,7 +41,7 @@
 на каталоги. Например:
 
 ```bash
-runuser -u botuser -- uv sync --frozen --no-dev --python 3.12
+runuser -u botuser -- uv sync --frozen --no-dev --python /usr/bin/python3.12
 ```
 
 | Часть | Зачем нужна |
@@ -50,7 +50,7 @@ runuser -u botuser -- uv sync --frozen --no-dev --python 3.12
 | `uv sync` | Создать `.venv` и установить зависимости проекта |
 | `--frozen` | Использовать существующий `uv.lock`, не пересчитывая и не изменяя его |
 | `--no-dev` | Не устанавливать pytest, ruff и другие инструменты разработки на рабочий сервер |
-| `--python 3.12` | Выбрать проверенную проектом ветку Python; в Ubuntu 24.04 она уже установлена через apt |
+| `--python /usr/bin/python3.12` | Использовать системный Python из пакета Ubuntu 24.04 |
 
 Обычный `uv sync` тоже работает, но допускает обновление lock-файла и включает
 зависимости разработки. Параметры делают установку сервера определённой.
@@ -201,7 +201,7 @@ runuser -u botuser -- git clone --branch main --single-branch \
   https://github.com/shuron43/vk-volley-bot.git /opt/vk-volleyball-bot
 
 cd /opt/vk-volleyball-bot
-runuser -u botuser -- uv sync --frozen --no-dev --python 3.12
+runuser -u botuser -- uv sync --frozen --no-dev --python /usr/bin/python3.12
 runuser -u botuser -- .venv/bin/python --version
 ```
 
@@ -363,6 +363,12 @@ TimeoutStopSec=30
 KillMode=control-group
 UMask=0077
 NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/vk-volleyball-bot
+StateDirectory=vk-volleyball-bot
+StateDirectoryMode=0700
 StandardOutput=journal
 StandardError=journal
 
@@ -481,7 +487,7 @@ fi
 runuser -u botuser -- git rev-parse HEAD >"$backup_dir/revision.txt"
 
 runuser -u botuser -- git pull --ff-only
-runuser -u botuser -- uv sync --frozen --no-dev --python 3.12
+runuser -u botuser -- uv sync --frozen --no-dev --python /usr/bin/python3.12
 ```
 
 Если обе последние команды успешны:

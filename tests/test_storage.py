@@ -7,10 +7,10 @@ import datetime
 import os
 from functools import partial
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING, Literal, assert_never
 
 import pytest
-from pydantic import ValidationError
 from src.storage import Storage
 
 if TYPE_CHECKING:
@@ -431,6 +431,45 @@ async def test_storage_returns_a_list_copy(tmp_path: Path) -> None:
 
 
 @pytest.mark.anyio
+async def test_cancelled_write_cannot_overwrite_next_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+    first_at_replace = asyncio.Event()
+    finish_first = Event()
+    loop = asyncio.get_running_loop()
+    replace = Path.replace
+
+    def pause_first(source: Path, target: Path) -> Path:
+        if "First" in source.read_text(encoding="utf-8") and not finish_first.is_set():
+            loop.call_soon_threadsafe(first_at_replace.set)
+            if not finish_first.wait(timeout=3):
+                message = "Timed out waiting to replace the first snapshot"
+                raise TimeoutError(message)
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", pause_first)
+    first = asyncio.create_task(storage.add_friend("First"))
+    try:
+        await asyncio.wait_for(first_at_replace.wait(), timeout=2)
+        first.cancel()
+        second = asyncio.create_task(storage.add_friend("Second"))
+        await asyncio.sleep(0)
+        assert not first.done()
+        assert not second.done()
+    finally:
+        finish_first.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await second
+
+    entries = await storage.list_entries()
+    assert [entry.name for entry in entries] == ["First", "Second"]
+    assert await Storage(path).list_entries() == entries
+
+
+@pytest.mark.anyio
 async def test_storage_rejects_name_exceeding_max_length(tmp_path: Path) -> None:
     """Given a name longer than the limit, adding raises ValueError."""
     storage = Storage(tmp_path / "participants.json")
@@ -453,16 +492,20 @@ async def test_storage_rejects_non_positive_vk_id(tmp_path: Path) -> None:
     assert await storage.list_entries() == []
 
 
-def test_storage_rejects_non_positive_vk_id_when_loading(tmp_path: Path) -> None:
-    """A durable list with a non-positive VK ID is rejected at the boundary."""
+@pytest.mark.anyio
+async def test_storage_retains_legacy_vk_id(tmp_path: Path) -> None:
     path = tmp_path / "participants.json"
     path.write_text(
         '{"participants": [{"kind": "user", "vk_id": 0, "name": "Alice"}]}',
         encoding="utf-8",
     )
 
-    with pytest.raises(ValidationError):
-        Storage(path)
+    storage = Storage(path)
+    await storage.add_friend("Bob")
+    assert [entry.name for entry in await Storage(path).list_entries()] == [
+        "Alice",
+        "Bob",
+    ]
 
 
 @pytest.mark.anyio

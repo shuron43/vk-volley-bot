@@ -71,6 +71,16 @@ def test_registration_card_truncates_overflowing_lists() -> None:
     assert "…и ещё" in text
 
 
+def test_registration_card_keeps_all_entries_that_fit_vk_limit() -> None:
+    entries = [FriendEntry(kind="friend", name="X" * 100)] * 35
+    entries.append(FriendEntry(kind="friend", name="Y" * 85))
+
+    text = format_registration_card(entries, "open", None)
+
+    assert len(text) == 4050
+    assert text.endswith("36. " + "Y" * 85 + " (друг)")
+
+
 def test_help_text_when_requested() -> None:
     # Given: no external dependencies.
     # When: the help presentation is built.

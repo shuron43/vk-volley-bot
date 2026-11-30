@@ -7,8 +7,6 @@ from typing import Final, assert_never
 from src.storage import Entry, FriendEntry, RegistrationState, UserEntry
 
 _VK_MESSAGE_LIMIT: Final = 4096
-_CARD_LENGTH_MARGIN: Final = 96
-_MAX_CARD_LENGTH: Final = _VK_MESSAGE_LIMIT - _CARD_LENGTH_MARGIN
 _TRUNCATION_MARKER: Final = "…и ещё {count}"
 _HELP_TEXT: Final = (
     "Запись открывается после анонса и закрывается в момент начала события.\n"
@@ -48,11 +46,7 @@ _MONTHS_GENITIVE: Final = (
 )
 
 
-def format_entries(entries: Sequence[Entry]) -> str:
-    """Format the participant list for a bot response."""
-    if not entries:
-        return "Пока никто не записался."
-
+def _participant_lines(entries: Sequence[Entry]) -> list[str]:
     lines: list[str] = []
     for index, entry in enumerate(entries, 1):
         name = f"{entry.name} (-)" if entry.withdrawn else entry.name
@@ -63,7 +57,14 @@ def format_entries(entries: Sequence[Entry]) -> str:
                 lines.append(f"{index}. {name} (друг)")
             case unreachable:  # type: ignore[reportUnnecessaryComparison]
                 assert_never(unreachable)
-    return "Список участников:\n" + "\n".join(lines)
+    return lines
+
+
+def format_entries(entries: Sequence[Entry]) -> str:
+    """Format the participant list for a bot response."""
+    if not entries:
+        return "Пока никто не записался."
+    return "Список участников:\n" + "\n".join(_participant_lines(entries))
 
 
 def help_text() -> str:
@@ -111,16 +112,20 @@ def format_registration_card(
             lines.append(f"⏳ Запись закроется автоматически в {event_starts_at:%H:%M}")
     participant_count = sum(not entry.withdrawn for entry in entries)
     lines.extend(("", f"Участники: {participant_count}"))
-    notice_lines = ["", f"ℹ️ {notice}"] if notice else []
-    if entries:
-        body_lines = (
-            format_entries(entries).removeprefix("Список участников:\n").splitlines()
+    head = "\n".join(lines)
+    empty = "Пока никто не записался."
+    if notice:
+        minimum_body = (
+            _TRUNCATION_MARKER.format(count=len(entries)) if entries else empty
         )
-        head = "\n".join(lines)
-        tail = "\n".join(notice_lines)
-        budget = _MAX_CARD_LENGTH - len(head) - 1 - (len(tail) + 1 if tail else 0)
-        body = _fit_participant_lines(body_lines, budget)
-        parts = [head, body, *notice_lines] if body else [head, *notice_lines]
-    else:
-        parts = [*lines, "Пока никто не записался.", *notice_lines]
-    return "\n".join(parts)
+        max_notice = _VK_MESSAGE_LIMIT - len(head) - len(minimum_body) - len("\n\n\nℹ️ ")
+        if len(notice) > max_notice:
+            notice = notice[: max_notice - 1] + "…"
+    tail = f"\n\nℹ️ {notice}" if notice else ""
+    budget = _VK_MESSAGE_LIMIT - len(head) - len(tail) - 1
+    body = (
+        _fit_participant_lines(_participant_lines(entries), budget)
+        if entries
+        else empty
+    )
+    return f"{head}\n{body}{tail}"

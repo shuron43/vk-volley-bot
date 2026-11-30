@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal
 
+from anyio import CancelScope
+from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import BaseModel, ConfigDict, Field
 
 _MAX_NAME_LENGTH: Final = 100
@@ -33,7 +35,8 @@ class UserEntry(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
     kind: Literal["user"]
-    vk_id: int = Field(gt=0)
+    # Keep legacy participant rows readable. add_user validates new IDs.
+    vk_id: int
     name: str
     withdrawn: bool = False
 
@@ -134,7 +137,17 @@ class Storage:
         _LOGGER.debug("Saved %d entries to %s", len(data.participants), self._path)
 
     async def _commit(self, data: _StorageData) -> None:
-        await self._save(data)
+        save = asyncio.create_task(self._save(data))
+        cancelled: asyncio.CancelledError | None = None
+        # Keep the caller's lock while the worker may still replace the file.
+        with CancelScope(shield=True):
+            while not save.done():
+                try:
+                    await asyncio.shield(save)
+                except asyncio.CancelledError as exc:
+                    cancelled = exc
+            _ = save.result()
+
         schedule_changed = (
             self._registration_state != data.registration_state
             or self._event_starts_at != data.event_starts_at
@@ -151,6 +164,9 @@ class Storage:
         if schedule_changed:
             self._schedule_changed.set()
             self._schedule_changed = asyncio.Event()
+        if cancelled is not None:
+            raise cancelled
+        await checkpoint_if_cancelled()
 
     async def schedule_change_event(self) -> asyncio.Event:
         """Return a signal set by the next durable lifecycle change."""

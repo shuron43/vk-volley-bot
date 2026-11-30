@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import secrets
 from typing import TYPE_CHECKING
@@ -61,6 +62,74 @@ def test_message_ref_normalizes_vk_response_shapes() -> None:
     )
     assert not _message_ref_from_response(0).usable
     assert not _message_ref_from_response([]).usable
+
+
+@pytest.mark.anyio
+async def test_cancelled_replacement_keeps_committed_card(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+    await storage.set_status_message_id(7)
+    api = _api(8)
+    publisher = CardPublisher(api, _config(), storage)
+    writing = asyncio.Event()
+    finish_write = asyncio.Event()
+    save = storage._save
+
+    async def pause_before_save(*args: object) -> None:
+        writing.set()
+        await finish_write.wait()
+        await save(*args)
+
+    monkeypatch.setattr(storage, "_save", pause_before_save)
+    replacing = asyncio.create_task(publisher.replace_current())
+    try:
+        await asyncio.wait_for(writing.wait(), timeout=2)
+        replacing.cancel()
+    finally:
+        finish_write.set()
+    with pytest.raises(asyncio.CancelledError):
+        await replacing
+
+    assert (await Storage(path).snapshot()).status_message_id == 8
+    assert all(
+        call.kwargs.get("message_ids") != [8]
+        for call in api.messages.delete.await_args_list
+    )
+
+
+@pytest.mark.anyio
+async def test_reminder_waiting_for_publisher_skips_started_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = Storage(tmp_path / "participants.json")
+    starts_at = datetime.datetime(2026, 1, 1, 12, tzinfo=datetime.UTC)
+    assert await storage.begin_event(starts_at, "weekly")
+    await storage.activate_event(7, starts_at)
+    collection_id = (await storage.snapshot()).collection_id
+    now = starts_at - datetime.timedelta(seconds=1)
+    monkeypatch.setattr(Storage, "_now", lambda _: now)
+    editing = asyncio.Event()
+    finish_edit = asyncio.Event()
+
+    async def edit(**_kwargs: object) -> None:
+        editing.set()
+        await finish_edit.wait()
+
+    api = _api(8)
+    api.messages.edit = AsyncMock(side_effect=edit)
+    publisher = CardPublisher(api, _config(), storage)
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(publisher.edit_current())
+        await editing.wait()
+        tasks.create_task(publisher.send_reminder(collection_id))
+        await asyncio.sleep(0)
+        now = starts_at
+        finish_edit.set()
+
+    api.messages.send.assert_not_awaited()
 
 
 @pytest.mark.anyio

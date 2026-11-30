@@ -27,6 +27,7 @@ class Config(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         frozen=False,
+        hide_input_in_errors=True,
         populate_by_name=True,
     )
 

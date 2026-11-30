@@ -141,7 +141,6 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     cpus: '0.5'
-    umask: '077'
     env_file:
       - .env
     environment:
@@ -203,10 +202,14 @@ uv --version
 
 ### Клонирование и запуск
 
+Заранее установите Python 3.12 или новее в системный каталог. Если существующая
+`.venv` ссылается на Python в домашнем каталоге, пересоздайте её с системным
+интерпретатором перед запуском службы с `ProtectHome=true`.
+
 ```bash
 sudo -u botuser git clone <repo-url> /opt/vk-volleyball-bot
 cd /opt/vk-volleyball-bot
-sudo -u botuser /usr/local/bin/uv sync --frozen --no-dev
+sudo -u botuser /usr/local/bin/uv sync --frozen --no-dev --no-managed-python --no-python-downloads
 
 # Настройка окружения
 sudo -u botuser cp .env.example .env
@@ -224,7 +227,8 @@ sudo -u botuser cp .env.example .env
 ```ini
 [Unit]
 Description=VK Volleyball Bot
-After=network.target
+Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
@@ -244,6 +248,8 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/opt/vk-volleyball-bot
+StateDirectory=vk-volleyball-bot
+StateDirectoryMode=0700
 StandardOutput=journal
 StandardError=journal
 
@@ -301,13 +307,18 @@ sudo journalctl -u vk-bot.service -f
 
 **Файл (nohup):**
 ```bash
-tail -f bot.log
+tail -f logs/bot.stderr.log
 ```
 
 Логи и `data.json` содержат имена и VK ID участников, поэтому их нельзя
 публиковать. Файл данных создаётся с правами 0600; дополнительно systemd
-задаёт `UMask=0077`, Bash-скрипт — `umask 077`, Compose — `umask: '077'`.
-Ограничьте доступ к каталогу `logs/` и не выкладывайте его в общий доступ.
+задаёт `UMask=0077`, Bash-скрипт — `umask 077`. При обновлении ограничьте
+права на уже созданные журналы.
+
+```bash
+chmod 0700 logs
+chmod 0600 logs/bot.stdout.log logs/bot.stderr.log
+```
 
 ### Проверка работоспособности
 
