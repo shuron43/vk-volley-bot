@@ -55,6 +55,20 @@ async def _send_reminder(
     )
 
 
+async def _send_reminder_with_deadline(
+    cards: CardPublisher, event_starts_at: datetime.datetime | None
+) -> None:
+    """Retry the reminder only until the event start is reached."""
+    try:
+        await _run_with_retry(
+            "Weekly reminder",
+            partial(_send_reminder, cards),
+            deadline=event_starts_at,
+        )
+    except _EventExpiredError:
+        _LOGGER.info("Weekly reminder skipped: event start reached")
+
+
 def _pick_next_event(
     collect_target: datetime.datetime,
     remind_target: datetime.datetime | None,
@@ -315,7 +329,4 @@ async def run_scheduler(
         elif action == "close":
             await _close_event(storage, publisher)
         else:
-            await _run_with_retry(
-                "Weekly reminder",
-                partial(_send_reminder, publisher),
-            )
+            await _send_reminder_with_deadline(publisher, event_starts_at)

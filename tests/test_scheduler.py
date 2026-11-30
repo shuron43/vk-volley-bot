@@ -149,6 +149,44 @@ async def test_retry_reuses_operation_until_success(
 
 
 @pytest.mark.anyio
+async def test_reminder_retry_is_bounded_by_event_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Given: an open event and a reminder moment before its start.
+    config = Config(
+        vk_token=secrets.token_urlsafe(),
+        chat_peer_id=2_000_000_01,
+        collect_weekday=0,
+        collect_time="10:00",
+        event_weekday=0,
+        event_time="11:00",
+        remind_enabled=True,
+        remind_weekday=0,
+        remind_time="09:30",
+    )
+    starts_at = datetime.datetime(2024, 1, 1, 11, 0, tzinfo=datetime.UTC)
+    storage = Storage(tmp_path / "participants.json")
+    assert await storage.begin_event(starts_at, "manual")
+    await storage.activate_event(123, starts_at, conversation_message_id=45)
+    monkeypatch.setattr(
+        scheduler,
+        "datetime",
+        SimpleNamespace(datetime=FrozenDateTime, timedelta=datetime.timedelta),
+    )
+    retry = AsyncMock(side_effect=scheduler._EventExpiredError)
+    monkeypatch.setattr(scheduler, "_run_with_retry", retry)
+    waits = AsyncMock(side_effect=[False, StopSchedulerError])
+    monkeypatch.setattr(scheduler, "_wait_for_schedule_change", waits)
+
+    # When: the scheduler processes the reminder and then the next action.
+    with pytest.raises(StopSchedulerError):
+        await scheduler.run_scheduler(config, storage, _publisher())
+
+    # Then: the reminder retry was bounded by the event start and did not crash.
+    assert retry.await_args.kwargs["deadline"] == starts_at
+
+
+@pytest.mark.anyio
 async def test_finish_opening_activates_event_with_both_message_ids(
     config: Config,
     tmp_path: Path,
