@@ -2,7 +2,9 @@
 .env
 __pycache__/
 *.pyc
-data.json
+data.json*
+participants.json
+*.tmp
 .ruff_cache/
 .pytest_cache/
 .coverage
