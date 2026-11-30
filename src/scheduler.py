@@ -98,6 +98,8 @@ async def _run_with_retry[T](
         try:
             result = await operation()
         except (OSError, TimeoutError, VKAPIError):
+            # CardIdentityError is an OSError, so a VK response without a usable
+            # message ID is retried until the deadline, not treated as terminal.
             _LOGGER.exception("%s failed; retrying in five minutes", label)
             delay = _RETRY_DELAY_SECONDS
             if deadline is not None:
@@ -235,7 +237,7 @@ async def open_manual_event(
         event_starts_at,
     )
     if not await _finish_opening(storage, cards):
-        message = "Событие уже началось: запись осталась закрытой."
+        message = "Не удалось открыть событие: запись осталась закрытой."
         raise ValueError(message)
 
 

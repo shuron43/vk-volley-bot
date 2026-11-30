@@ -157,7 +157,12 @@ class Config(BaseSettings):
         hour_text, minute_text = parts
         if len(hour_text) != 2 or len(minute_text) != 2:  # noqa: PLR2004
             raise ValueError(_TIME_ERROR_MSG)
-        if not hour_text.isdigit() or not minute_text.isdigit():
+        if (
+            not hour_text.isascii()
+            or not minute_text.isascii()
+            or not hour_text.isdigit()
+            or not minute_text.isdigit()
+        ):
             raise ValueError(_TIME_ERROR_MSG)
 
         hour = int(hour_text)

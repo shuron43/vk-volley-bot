@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, assert_never
 
 import pytest
+from pydantic import ValidationError
 from src.storage import Storage
 
 if TYPE_CHECKING:
@@ -402,14 +403,16 @@ async def test_storage_serializes_concurrent_mutations(tmp_path: Path) -> None:
 
     # When
     results = await asyncio.gather(
-        *(storage.add_user(vk_id, f"User {vk_id}") for vk_id in range(20))
+        *(storage.add_user(vk_id, f"User {vk_id}") for vk_id in range(1, 21))
     )
 
     # Then
     assert all(results)
     entries = await Storage(path).list_entries()
     assert len(entries) == 20
-    assert {entry.vk_id for entry in entries if entry.kind == "user"} == set(range(20))
+    assert {entry.vk_id for entry in entries if entry.kind == "user"} == set(
+        range(1, 21)
+    )
 
 
 @pytest.mark.anyio
@@ -435,6 +438,31 @@ async def test_storage_rejects_name_exceeding_max_length(tmp_path: Path) -> None
 
     with pytest.raises(ValueError, match="Name exceeds"):
         await storage.add_friend(long_name)
+
+
+@pytest.mark.anyio
+async def test_storage_rejects_non_positive_vk_id(tmp_path: Path) -> None:
+    """Given a non-positive VK ID, adding a user is refused without a write."""
+    storage = Storage(tmp_path / "participants.json")
+
+    with pytest.raises(ValueError, match="VK ID"):
+        await storage.add_user(0, "Alice")
+    with pytest.raises(ValueError, match="VK ID"):
+        await storage.add_user(-1, "Alice")
+
+    assert await storage.list_entries() == []
+
+
+def test_storage_rejects_non_positive_vk_id_when_loading(tmp_path: Path) -> None:
+    """A durable list with a non-positive VK ID is rejected at the boundary."""
+    path = tmp_path / "participants.json"
+    path.write_text(
+        '{"participants": [{"kind": "user", "vk_id": 0, "name": "Alice"}]}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValidationError):
+        Storage(path)
 
 
 @pytest.mark.anyio

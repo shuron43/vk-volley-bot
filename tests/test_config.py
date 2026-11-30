@@ -31,7 +31,7 @@ def test_config_accepts_valid_collect_time(
 
 @pytest.mark.parametrize(
     "collect_time",
-    ["24:00", "99:99", "7:30", "10:0", "10", "abc", "10:70"],
+    ["24:00", "99:99", "7:30", "10:0", "10", "abc", "10:70", "١٠:٠٠", "²²:²²"],
 )
 def test_config_rejects_invalid_collect_time(
     monkeypatch: pytest.MonkeyPatch,

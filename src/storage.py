@@ -16,6 +16,7 @@ _MAX_NAME_LENGTH: Final = 100
 _MAX_ENTRIES: Final = 100
 _NAME_TOO_LONG_MSG = f"Name exceeds {_MAX_NAME_LENGTH} characters"
 _LIMIT_REACHED_MSG = f"Participant limit ({_MAX_ENTRIES}) reached"
+_INVALID_VK_ID_MSG = "VK ID must be positive"
 _LOGGER: Final = logging.getLogger(__name__)
 _REGISTRATION_CHANGED_MSG = (
     "Запись закрыта или сбор изменился. Попробуй записаться снова."
@@ -32,7 +33,7 @@ class UserEntry(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
     kind: Literal["user"]
-    vk_id: int
+    vk_id: int = Field(gt=0)
     name: str
     withdrawn: bool = False
 
@@ -174,6 +175,8 @@ class Storage:
         self, vk_id: int, name: str, *, expected_collection: int | None = None
     ) -> bool:
         """Add a VK user if not already present. Returns True if added."""
+        if vk_id <= 0:
+            raise ValueError(_INVALID_VK_ID_MSG)
         if len(name) > _MAX_NAME_LENGTH:
             raise ValueError(_NAME_TOO_LONG_MSG)
         async with self._lock:
