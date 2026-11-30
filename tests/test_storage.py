@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import os
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, assert_never
@@ -296,6 +297,41 @@ async def test_storage_preserves_original_when_atomic_replace_fails(
         await storage.add_friend("Bob")
 
     assert path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.anyio
+async def test_storage_cleans_temp_file_when_replace_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed atomic replace leaves neither a partial file nor a temp file."""
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+    assert await storage.add_user(1, "Alice") is True
+    original = path.read_text(encoding="utf-8")
+
+    def fail_replace(self: Path, _target: Path) -> Path:
+        message = "cannot replace"
+        raise OSError(message)
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    with pytest.raises(OSError, match="cannot replace"):
+        await storage.add_friend("Bob")
+
+    assert path.read_text(encoding="utf-8") == original
+    with os.scandir(tmp_path) as entries:
+        assert [entry.name for entry in entries if entry.name.endswith(".tmp")] == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions")
+@pytest.mark.anyio
+async def test_storage_data_file_is_private(tmp_path: Path) -> None:
+    """The durable file is created readable only by its owner."""
+    path = tmp_path / "participants.json"
+    storage = Storage(path)
+
+    await storage.add_user(1, "Alice")
+
+    assert path.stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.parametrize(

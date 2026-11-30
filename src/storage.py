@@ -3,7 +3,9 @@
 import asyncio
 import datetime
 import logging
+import os
 import secrets
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, ClassVar, Final, Literal
@@ -108,11 +110,20 @@ class Storage:
         _LOGGER.info("Loaded %d entries from %s", len(self._entries), self._path)
 
     async def _save(self, data: _StorageData) -> None:
-        temp_path = self._path.with_suffix(".tmp")
-
         def _write() -> None:
-            _ = temp_path.write_text(data.model_dump_json(indent=2), encoding="utf-8")
-            _ = temp_path.replace(self._path)
+            fd, temp_name = tempfile.mkstemp(
+                dir=self._path.parent,
+                prefix=".vk-bot-",
+                suffix=".tmp",
+            )
+            temp_path = Path(temp_name)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    _ = handle.write(data.model_dump_json(indent=2))
+                _ = temp_path.replace(self._path)
+            except BaseException:
+                temp_path.unlink(missing_ok=True)
+                raise
 
         try:
             await asyncio.to_thread(_write)
