@@ -56,6 +56,21 @@ def test_format_entries_when_entries_vary(
     assert actual == expected
 
 
+def test_registration_card_truncates_overflowing_lists() -> None:
+    entries = [
+        FriendEntry(kind="friend", name=f"{index:03d}" + "X" * 97)
+        for index in range(100)
+    ]
+
+    text = format_registration_card(entries, "open", None)
+
+    assert len(text) <= 4096
+    assert "Участники: 100" in text
+    assert "000" in text
+    assert "099" not in text
+    assert "…и ещё" in text
+
+
 def test_help_text_when_requested() -> None:
     # Given: no external dependencies.
     # When: the help presentation is built.

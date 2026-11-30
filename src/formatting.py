@@ -6,6 +6,10 @@ from typing import Final, assert_never
 
 from src.storage import Entry, FriendEntry, RegistrationState, UserEntry
 
+_VK_MESSAGE_LIMIT: Final = 4096
+_CARD_LENGTH_MARGIN: Final = 96
+_MAX_CARD_LENGTH: Final = _VK_MESSAGE_LIMIT - _CARD_LENGTH_MARGIN
+_TRUNCATION_MARKER: Final = "…и ещё {count}"
 _HELP_TEXT: Final = (
     "Запись открывается после анонса и закрывается в момент начала события.\n"
     "Для себя — «записаться» или кнопка «✅ Записаться».\n"
@@ -67,6 +71,19 @@ def help_text() -> str:
     return _HELP_TEXT
 
 
+def _fit_participant_lines(body_lines: list[str], budget: int) -> str:
+    """Return as many participant lines as fit, marking any remainder."""
+    for keep in range(len(body_lines), -1, -1):
+        text = "\n".join(body_lines[:keep])
+        omitted = len(body_lines) - keep
+        if omitted:
+            marker = _TRUNCATION_MARKER.format(count=omitted)
+            text = f"{text}\n{marker}" if text else marker
+        if len(text) <= budget:
+            return text
+    return ""
+
+
 def format_registration_card(
     entries: Sequence[Entry],
     state: RegistrationState,
@@ -74,7 +91,7 @@ def format_registration_card(
     *,
     notice: str | None = None,
 ) -> str:
-    """Build the canonical registration card."""
+    """Build the canonical registration card within VK's message limit."""
     labels = {
         "open": "запись открыта",
         "opening": "открываем запись",
@@ -94,11 +111,16 @@ def format_registration_card(
             lines.append(f"⏳ Запись закроется автоматически в {event_starts_at:%H:%M}")
     participant_count = sum(not entry.withdrawn for entry in entries)
     lines.extend(("", f"Участники: {participant_count}"))
+    notice_lines = ["", f"ℹ️ {notice}"] if notice else []
     if entries:
-        body = format_entries(entries).removeprefix("Список участников:\n")
-        lines.append(body)
+        body_lines = (
+            format_entries(entries).removeprefix("Список участников:\n").splitlines()
+        )
+        head = "\n".join(lines)
+        tail = "\n".join(notice_lines)
+        budget = _MAX_CARD_LENGTH - len(head) - 1 - (len(tail) + 1 if tail else 0)
+        body = _fit_participant_lines(body_lines, budget)
+        parts = [head, body, *notice_lines] if body else [head, *notice_lines]
     else:
-        lines.append("Пока никто не записался.")
-    if notice:
-        lines.extend(("", f"ℹ️ {notice}"))
-    return "\n".join(lines)
+        parts = [*lines, "Пока никто не записался.", *notice_lines]
+    return "\n".join(parts)
